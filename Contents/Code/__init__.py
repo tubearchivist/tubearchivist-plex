@@ -12,6 +12,7 @@ import sys
 from io import open
 
 import urllib2
+import ta_plex
 
 # from lxml import etree
 
@@ -216,38 +217,9 @@ def GetMediaDir(media, movie=False, file=False):
 
 
 def read_url(url, data=None):
-    url_content = ""
-    try:
-        if data is None:
-            url_content = urlopen(url, context=SSL_CONTEXT).read()
-        else:
-            url_content = urlopen(url, context=SSL_CONTEXT, data=data).read()
-        return url_content
-    except Exception as e:
-        Log.Error(  # type: ignore # noqa: F821
-            "Error reading or accessing url '%s', Exception: '%s'"
-            % (
-                get_url(url),
-                e,
-            )
-        )
-        raise e
-
-
-def get_url(url):
-    url_string = ""
-    try:
-        url_string = url.get_full_url()
-    except Exception as e:
-        Log.Error(  # type: ignore # noqa: F821
-            "URL handler for '%s' does not have `.get_full_url()` function, Exception: '%s'"  # noqa: E501
-            % (url, e)
-        )
-        Log.Debug(  # type: ignore # noqa: F821
-            "Using fallback method for URL response."
-        )
-        url_string = url
-    return url_string
+    if data is not None:
+        return urlopen(url, context=SSL_CONTEXT, data=data).read()
+    return ta_plex.read(url, TA_CONFIG["ta_url"], SSL_CONTEXT, Log.Info)
 
 
 def read_file(localfile):
@@ -360,7 +332,7 @@ def test_ta_connection(try_legacy_api=False):
             "HTTP Error connecting to TubeArchivist with URL '%s', HTTPError: '%s'"  # noqa: E501
             % (TA_CONFIG["ta_url"], e)
         )
-        if try_legacy_api:
+        if try_legacy_api or (ta_plex.RETRIES and e.code != 404):
             return False, []
         Log.Debug(  # type: ignore # noqa: F821
             "Attempting with legacy API for ping response."
