@@ -85,6 +85,49 @@ A list of potential default installation locations:
 6. The Scanner should immediately start finding new videos and update as it sees them, but you can also run a `Scan Library Files` for the Library to initiate a check.
 7. The Agent should update the metadata after finding the new videos, but you can also run a `Refresh Metadata` on the Library, Channel, or individual video to initiate an update.
 
+## Optional settings for repeated Plex scans
+
+If you download one video and see Plex go back through the whole channel, start here. Plex decides which files to send to the scanner. You can cut down on how often the scanner asks Tube Archivist about files it’s already seen.
+
+Edit the settings at the top of `TubeArchivist-Agent.bundle/Contents/Libraries/Shared/ta_plex.py` and restart Plex. Leave the file in the agent bundle. The scanner loads it from there too. Check your settings after an upgrade since it can replace the file.
+
+### Try it on one channel
+
+Set `CACHE_SECONDS = 300` and `LOG_REQUESTS = True`. Leave the other settings alone. Download two videos from the same channel within five minutes and check the [scanner log](#log-locations).
+
+Here’s what two consecutive scans looked like when I started with 54 videos and added one at a time.
+
+```text
+Scanner cache: 0 hits, 55 lookups, 0 changed, 0 expired
+Scanner cache: 55 hits, 1 lookups, 0 changed, 0 expired
+```
+
+On the second pass Plex handed the scanner 56 files. It reused 55 results and looked up the one new video. Plex still got all 56 episodes. The scanner also made one ping per scan. If Plex skips an unchanged folder, you won’t see a second scan for it.
+
+A hit requires the same video ID, file size, modification time, ctime and inode. Changed files get a fresh lookup. Failed lookups aren’t cached. If you edit metadata in Tube Archivist without changing the file, the scanner may use the old values until the next scan after expiry. Hits don’t restart the timer and expiry doesn’t schedule a scan.
+
+### If Plex and Tube Archivist run on the same machine
+
+You can skip DNS and the reverse proxy for scanner and agent requests. Set `LOOPBACK_PORT` to the local HTTP port where Plex can reach Tube Archivist at `127.0.0.1`. Keep the usual URL and API key in both configurations. Check the log for `via loopback`.
+
+The plugin sends the API key over local HTTP and keeps the configured Host header. Only use a trusted listener that accepts that header. If Plex runs in its own container, `127.0.0.1` usually points back to that container. Leave the port at `0` if Tube Archivist isn’t reachable there. Loopback rejects redirects and won’t fall back to the configured URL if the connection fails.
+
+### Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `CACHE_SECONDS` | `0` | Set to 1 through 86400 seconds to reuse scanner results. The agent still fetches its own metadata and artwork. |
+| `LOOPBACK_PORT` | `0` | Use the configured URL at `0`. Set a local HTTP port to use loopback independently of caching. |
+| `LOG_REQUESTS` | `False` | Set to `True` to log request type, route, status, elapsed time, attempt, retry delay and scanner cache counts. |
+| `RETRIES` | `0` | Set to `1` or `2` for extra GET attempts on connection errors or HTTP 408, 429, 500, 502, 503 and 504. |
+| `TIMEOUT` | `10` | Allow 1 through 60 seconds per socket operation when retries or loopback are enabled. |
+
+Retries back off between attempts. If `Retry-After` exceeds 30 seconds, the plugin stops retrying that request. The extra log lines omit credentials, URLs and video IDs. Existing Plex logs can still include titles and IDs.
+
+To start fresh, clear `Cache/TubeArchivist Scanner` under the Plex data directory between scans. The scanner keeps separate entries by server, credentials, version, route and folder. It skips cache writes larger than 4 MiB per file.
+
+Run `python3 tests/test_scanner.py` from the repository root for the offline tests.
+
 # Troubleshooting
 If you are having problems with seeing the Scanner or Agent, confirm that the instructions are followed.
 If the Scanner and Agent are selected, but you are not seeing videos, then it could mean that the Scanner is having a problem. Check the Scanner Logs to get more information.

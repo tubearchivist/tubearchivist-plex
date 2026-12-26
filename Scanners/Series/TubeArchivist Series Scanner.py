@@ -37,6 +37,7 @@ except ImportError:
     from urllib2 import Request as Request  # Python == 2.x
     from urllib2 import urlopen
 
+ta_plex = None
 SetupDone = False
 Log = None
 Handler = None
@@ -106,11 +107,23 @@ def setup():
         Log.debug("\tPython platform: %s" % (sys.platform))
         Log.debug("\tPython prefix: %s" % (sys.prefix))
         # Log.debug("\tPython thread info: %s" % (sys.thread_info))
+        # Plex adds this directory for agents only. Scanners run separately.
+        global ta_plex
+        shared = os.path.join(PLEX_ROOT, "Plug-ins", "TubeArchivist-Agent.bundle",
+                              "Contents", "Libraries", "Shared")
+        if os.path.isfile(os.path.join(shared, "ta_plex.py")):
+            sys.path.insert(0, shared)
+            try:
+                import ta_plex
+            finally:
+                sys.path.remove(shared)
         SetupDone = True
         return True
 
 
 def read_url(url, data=None):
+    if ta_plex and data is None:
+        return ta_plex.read(url, TA_CONFIG["ta_url"], SSL_CONTEXT, Log.info)
     url_content = ""
     try:
         if data is None:
@@ -408,7 +421,7 @@ def test_ta_connection(try_legacy_api=False):
             "HTTP Error connecting to TubeArchivist with URL '%s', HTTPError: '%s'"  # noqa: E501
             % (TA_CONFIG["ta_url"], e)
         )
-        if try_legacy_api:
+        if try_legacy_api or (ta_plex and ta_plex.RETRIES and e.code != 404):
             return False, []
         Log.debug(  # type: ignore # noqa: F821
             "Attempting with legacy API for ping response."
@@ -616,6 +629,7 @@ def Scan(path, files, mediaList, subdirs):  # noqa: C901
         if not done:
             (show, year) = VideoFiles.CleanName(paths[0])
 
+            cache = ta_plex.ScanCache(PLEX_ROOT, TA_CONFIG, path) if ta_plex else None
             for i in files:
                 file = os.path.basename(i)
                 Log.info("Processing file with scanner: {}".format(file))
@@ -645,7 +659,10 @@ def Scan(path, files, mediaList, subdirs):  # noqa: C901
                             else:
                                 ytid = file
                             try:
-                                video_metadata = get_ta_video_metadata(ytid)
+                                video_metadata = (
+                                    cache.lookup(ytid, i, get_ta_video_metadata)
+                                    if cache else get_ta_video_metadata(ytid)
+                                )
                                 show = video_metadata["show"]
                                 if "video" in video_metadata["type"]:
                                     title = video_metadata["title"]
@@ -712,6 +729,9 @@ def Scan(path, files, mediaList, subdirs):  # noqa: C901
                         )
                         mediaList.append(tv_show)
                         break
+
+            if cache:
+                cache.save(Log.info)
 
     Stack.Scan(path, files, mediaList, subdirs)
     Log.info("Scan completed for library files.")
